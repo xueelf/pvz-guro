@@ -4,7 +4,9 @@ use bevy::{
     picking::cursor::EntityCursor,
     prelude::*,
     text::FontSize,
-    ui::{ComputedNode, FocusPolicy, RelativeCursorPosition, UiTransform, Val2},
+    ui::{
+        ComputedNode, ComputedStackIndex, FocusPolicy, RelativeCursorPosition, UiTransform, Val2,
+    },
     window::SystemCursorIcon,
 };
 
@@ -12,6 +14,7 @@ use crate::{
     Screen,
     loading::TitleFrameReady,
     music::{UiSound, play_ui_sound},
+    replanted_menu::{DialogButtonHit, ReplantedMenu, dialog_button_is_hit},
     title_sod::{self, SodArt},
 };
 
@@ -44,6 +47,12 @@ pub(crate) struct MenuBackdrop;
 
 #[derive(Component)]
 pub(crate) struct MenuLabel;
+
+#[derive(Clone, Copy, Component, PartialEq, Eq)]
+pub(crate) enum MenuPrompt {
+    Notice,
+    Quit,
+}
 
 #[derive(Component)]
 pub(crate) struct SplashLogo;
@@ -93,6 +102,69 @@ impl TitleEntrance {
         let fade = tick.min(SPLASH_TICKS.saturating_sub(tick)).min(50);
         let value = ((fade * 255 + 25) / 50) as u8;
         Color::srgb_u8(value, value, value)
+    }
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[require(Node)]
+pub(crate) enum MenuAction {
+    Start,
+    Players,
+    Flower(crate::replanted_menu::FlowerSlot),
+    Locked(&'static str),
+    Dismiss,
+    Options,
+    Help,
+    Exit,
+    CancelExit,
+    ConfirmExit,
+}
+
+impl MenuAction {
+    fn prompt(self) -> Option<MenuPrompt> {
+        match self {
+            Self::CancelExit | Self::ConfirmExit => Some(MenuPrompt::Quit),
+            Self::Dismiss => Some(MenuPrompt::Notice),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default, Resource)]
+pub(crate) struct MenuCursor {
+    hovered: Option<MenuAction>,
+    pressed: Option<PointerTarget>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PointerTarget {
+    entity: Entity,
+    action: MenuAction,
+}
+
+impl MenuCursor {
+    pub(crate) fn highlights(&self, action: MenuAction) -> bool {
+        self.hovered == Some(action)
+    }
+
+    pub(crate) fn pressed(&self) -> Option<MenuAction> {
+        self.pressed.map(|target| target.action)
+    }
+}
+
+impl MenuPrompt {
+    fn shortcut(self, keys: &ButtonInput<KeyCode>) -> Option<MenuAction> {
+        let confirm = keys.any_just_pressed([KeyCode::Space, KeyCode::Enter, KeyCode::NumpadEnter]);
+        let escape = keys.just_pressed(KeyCode::Escape);
+
+        if self == Self::Quit {
+            if escape || keys.just_pressed(KeyCode::KeyN) {
+                return Some(MenuAction::CancelExit);
+            }
+            return (confirm || keys.just_pressed(KeyCode::KeyY))
+                .then_some(MenuAction::ConfirmExit);
+        }
+        (confirm || escape).then_some(MenuAction::Dismiss)
     }
 }
 
@@ -285,6 +357,11 @@ fn logo_and_bar_bounce_once() {
     assert_eq!(bar.offset(200), 0.0);
 }
 
+// 手柄断开或失焦会重置虚拟左键，此时应取消按下状态，不能当作松开点击。
+pub(crate) fn left_button_idle(mouse: &ButtonInput<MouseButton>) -> bool {
+    !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left)
+}
+
 pub(crate) fn update_title_button(
     progress: Res<title_sod::TitleProgress>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -331,10 +408,19 @@ pub(crate) fn update_title_button(
         if over {
             play_ui_sound(&mut audio, UiSound::PlainClick);
         }
+    } else if left_button_idle(&mouse) {
+        *pressed = false;
     }
     if mouse.just_released(MouseButton::Left) && std::mem::take(&mut *pressed) && over {
         next.set(Screen::Menu);
     }
+}
+
+pub(crate) fn spawn_menu(mut commands: Commands, font: Res<MenuFont>, art: Res<ReplantedMenu>) {
+    commands.insert_resource(MenuCursor::default());
+    spawn_entry(&mut commands, None, Screen::Menu).with_children(|root| {
+        ReplantedMenu::spawn(root, &art, &font);
+    });
 }
 
 fn spawn_entry<'a>(
@@ -399,5 +485,327 @@ pub(crate) fn fit_backdrop(
             background.rect = Some(crop);
         }
         visibility.set_if_neq(Visibility::Inherited);
+    }
+}
+
+pub(crate) fn menu_input(
+    mut commands: Commands,
+    entrance: Query<&crate::replanted_menu::EntranceMotion>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    art: Res<ReplantedMenu>,
+    font: Res<MenuFont>,
+    mut cursor: ResMut<MenuCursor>,
+    buttons: Query<(
+        Entity,
+        &MenuAction,
+        &RelativeCursorPosition,
+        Option<&Children>,
+        &ComputedStackIndex,
+    )>,
+    stones: Query<&RelativeCursorPosition, With<DialogButtonHit>>,
+    prompt: Option<Single<(Entity, &MenuPrompt)>>,
+    mut exit: MessageWriter<AppExit>,
+    mut audio: Option<MessageWriter<UiSound>>,
+) {
+    if entrance.iter().any(|motion| motion.opening()) {
+        if cursor.hovered.is_some() || cursor.pressed.is_some() {
+            cursor.hovered = None;
+            cursor.pressed = None;
+        }
+        return;
+    }
+    let prompt = prompt.map(Single::into_inner);
+    let active = prompt.map(|(_, kind)| *kind);
+    // 花朵与下方按钮的点击区有重叠，按实际绘制顺序选择最上层。
+    let target = buttons
+        .iter()
+        .filter(|(_, action, hit, children, ..)| {
+            action.prompt() == active && dialog_button_is_hit(hit, *children, &stones)
+        })
+        .max_by_key(|(.., ComputedStackIndex(index))| *index)
+        .map(|(entity, action, ..)| PointerTarget {
+            entity,
+            action: *action,
+        });
+    let hovered = target.map(|target| target.action);
+
+    if hovered != cursor.hovered {
+        cursor.hovered = hovered;
+
+        if let Some(action) = hovered
+            && !matches!(action, MenuAction::Locked(_) | MenuAction::Flower(_))
+        {
+            play_ui_sound(&mut audio, UiSound::UiHover);
+        }
+    }
+    if mouse.just_pressed(MouseButton::Left) {
+        cursor.pressed = target;
+
+        if let Some(target) = target {
+            let sound = match target.action {
+                MenuAction::Locked(_)
+                | MenuAction::Start
+                | MenuAction::Dismiss
+                | MenuAction::CancelExit
+                | MenuAction::ConfirmExit => Some(UiSound::UiClick),
+                MenuAction::Exit | MenuAction::Options | MenuAction::Help | MenuAction::Players => {
+                    Some(UiSound::Tap)
+                }
+                _ => None,
+            };
+
+            if let Some(sound) = sound {
+                play_ui_sound(&mut audio, sound);
+            }
+        }
+    } else if cursor.pressed.is_some() && left_button_idle(&mouse) {
+        cursor.pressed = None;
+    }
+
+    let click = if mouse.just_released(MouseButton::Left) {
+        cursor
+            .pressed
+            .take()
+            .filter(|pressed| Some(*pressed) == target)
+            .map(|pressed| pressed.action)
+    } else {
+        None
+    };
+    // 同帧既有确认又有取消时，键盘和鼠标的取消都优先。
+    let action = match click {
+        Some(MenuAction::CancelExit) => click,
+        _ => active.and_then(|kind| kind.shortcut(&keys)).or(click),
+    };
+
+    match action {
+        Some(MenuAction::Start) => {}
+        Some(MenuAction::Locked(mode)) => {
+            art.spawn_prompt(
+                &mut commands,
+                &font,
+                MenuPrompt::Notice,
+                "未解锁！",
+                &format!("猎奇版不开放{mode}。"),
+            );
+            *cursor = MenuCursor::default();
+        }
+        Some(MenuAction::Exit) => {
+            art.spawn_prompt(
+                &mut commands,
+                &font,
+                MenuPrompt::Quit,
+                "退出",
+                "你确定想要退出游戏吗？",
+            );
+            *cursor = MenuCursor::default();
+        }
+        Some(MenuAction::Dismiss | MenuAction::CancelExit) => {
+            if let Some((entity, _)) = prompt {
+                commands.entity(entity).despawn();
+            }
+            *cursor = MenuCursor::default();
+        }
+        Some(MenuAction::Players) => {}
+        Some(MenuAction::Flower(slot)) => {
+            commands.trigger(crate::replanted_menu::PluckFlower { slot })
+        }
+        Some(MenuAction::Options) => {}
+        Some(MenuAction::Help) => {}
+        Some(MenuAction::ConfirmExit) => {
+            exit.write(AppExit::Success);
+        }
+        None => {}
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn menu_world() -> World {
+    let mut world = World::new();
+    world.init_resource::<ReplantedMenu>();
+    world.init_resource::<MenuFont>();
+    world.init_resource::<MenuCursor>();
+    world.init_resource::<ButtonInput<KeyCode>>();
+    world.init_resource::<ButtonInput<MouseButton>>();
+    world.init_resource::<Messages<AppExit>>();
+    world
+}
+
+#[test]
+fn flower_covers_exit() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let flower = MenuAction::Flower(crate::replanted_menu::FlowerSlot::Right);
+    let front = (flower, 2);
+    let back = (MenuAction::Exit, 1);
+
+    for layers in [[back, front], [front, back]] {
+        let mut world = menu_world();
+
+        for (action, layer) in layers {
+            world.spawn((
+                action,
+                bevy::ui::ComputedStackIndex(layer),
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    ..default()
+                },
+            ));
+        }
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        world.run_system_once(menu_input).unwrap();
+        let cursor = world.resource::<MenuCursor>();
+        assert!(cursor.highlights(flower));
+        assert!(cursor.pressed() == Some(flower));
+    }
+}
+
+#[test]
+fn replacement_cancels_press() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = menu_world();
+    let button = || {
+        (
+            MenuAction::Exit,
+            RelativeCursorPosition {
+                cursor_over: true,
+                ..default()
+            },
+        )
+    };
+    let old = world.spawn(button()).id();
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    world.run_system_once(menu_input).unwrap();
+    assert!(world.resource::<MenuCursor>().pressed() == Some(MenuAction::Exit));
+    world.despawn(old);
+    world.spawn(button());
+    let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+    mouse.clear();
+    mouse.release(MouseButton::Left);
+    world.run_system_once(menu_input).unwrap();
+    assert!(world.query::<&MenuPrompt>().iter(&world).next().is_none());
+}
+
+#[test]
+fn reset_cancels_menu_press() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = menu_world();
+    world.spawn((
+        MenuAction::Start,
+        RelativeCursorPosition {
+            cursor_over: true,
+            ..default()
+        },
+    ));
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    world.run_system_once(menu_input).unwrap();
+    assert!(world.resource::<MenuCursor>().pressed() == Some(MenuAction::Start));
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .reset(MouseButton::Left);
+    world.run_system_once(menu_input).unwrap();
+    let cursor = world.resource::<MenuCursor>();
+    assert!(cursor.highlights(MenuAction::Start));
+    assert!(cursor.pressed().is_none());
+    assert!(world.query::<&MenuPrompt>().iter(&world).next().is_none());
+}
+
+#[test]
+fn quit_shortcut_fires_once() {
+    use MenuAction::{CancelExit, ConfirmExit};
+
+    for (key, expected) in [
+        (KeyCode::Enter, ConfirmExit),
+        (KeyCode::NumpadEnter, ConfirmExit),
+        (KeyCode::Space, ConfirmExit),
+        (KeyCode::KeyY, ConfirmExit),
+        (KeyCode::Escape, CancelExit),
+        (KeyCode::KeyN, CancelExit),
+    ] {
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        assert!(
+            MenuPrompt::Quit.shortcut(&keys) == Some(expected),
+            "{key:?}"
+        );
+        let dismiss = !matches!(key, KeyCode::KeyY | KeyCode::KeyN);
+        assert!(MenuPrompt::Notice.shortcut(&keys) == dismiss.then_some(MenuAction::Dismiss));
+        keys.clear();
+        assert!(MenuPrompt::Quit.shortcut(&keys).is_none());
+    }
+}
+
+#[test]
+fn cancel_overrides_exit_key() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = menu_world();
+    world.spawn(MenuPrompt::Quit);
+    world.spawn((
+        MenuAction::CancelExit,
+        RelativeCursorPosition {
+            cursor_over: true,
+            ..default()
+        },
+    ));
+    let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+    mouse.press(MouseButton::Left);
+    mouse.release(MouseButton::Left);
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyY);
+    world.run_system_once(menu_input).unwrap();
+    assert!(world.resource::<Messages<AppExit>>().is_empty());
+    assert!(world.query::<&MenuPrompt>().iter(&world).next().is_none());
+}
+
+#[test]
+fn quit_dialog_lifetime() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = menu_world();
+    world.spawn((
+        MenuAction::Exit,
+        RelativeCursorPosition {
+            cursor_over: true,
+            ..default()
+        },
+    ));
+    let quit_buttons = |world: &mut World| {
+        world
+            .query::<&MenuAction>()
+            .iter(world)
+            .filter(|action| matches!(action, MenuAction::ConfirmExit | MenuAction::CancelExit))
+            .count()
+    };
+
+    for _ in 0..2 {
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        world.run_system_once(menu_input).unwrap();
+        assert_eq!(quit_buttons(&mut world), 0);
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        mouse.release(MouseButton::Left);
+        world.run_system_once(menu_input).unwrap();
+        assert_eq!(quit_buttons(&mut world), 2);
+        world.resource_mut::<ButtonInput<MouseButton>>().clear();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world.run_system_once(menu_input).unwrap();
+        assert_eq!(quit_buttons(&mut world), 0);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset(KeyCode::Escape);
     }
 }

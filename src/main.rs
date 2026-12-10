@@ -1,15 +1,19 @@
 mod loading;
 mod menu;
 mod music;
+mod replanted_menu;
 mod title_sod;
 
 use std::path::{Path, PathBuf};
 
 use bevy::{
-    asset::AssetPlugin, camera::ScalingMode, prelude::*, ui::IsDefaultUiCamera,
+    asset::AssetPlugin,
+    camera::ScalingMode,
+    prelude::*,
+    ui::{IsDefaultUiCamera, UiSystems},
     window::EnabledButtons,
 };
-use menu::{fit_backdrop, spawn_title};
+use menu::{fit_backdrop, menu_input, spawn_menu, spawn_title, update_title_button};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, States)]
 pub(crate) enum Screen {
@@ -87,12 +91,45 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin);
-    app.insert_resource(ClearColor(Color::srgb(0.051, 0.068, 0.082)))
+    app.add_observer(replanted_menu::pluck_flower)
+        .insert_resource(ClearColor(Color::srgb(0.051, 0.068, 0.082)))
         .init_state::<Screen>()
         .add_systems(Startup, build_camera)
         .add_systems(OnEnter(Screen::Loading), spawn_title)
-        .add_systems(PostUpdate, fit_backdrop.after(bevy::ui::UiSystems::Layout));
-    loading::install(&mut app, None, None);
+        .add_systems(OnEnter(Screen::Menu), spawn_menu)
+        .add_systems(PostUpdate, fit_backdrop.after(bevy::ui::UiSystems::Layout))
+        .add_systems(Update, menu_input.run_if(in_state(Screen::Menu)))
+        .add_systems(
+            Update,
+            (
+                replanted_menu::animate_menu,
+                replanted_menu::update_controls,
+            )
+                .chain()
+                .after(menu_input)
+                .run_if(in_state(Screen::Menu)),
+        )
+        .add_systems(
+            PostUpdate,
+            replanted_menu::fit_dialog_frames.after(UiSystems::Layout),
+        )
+        .add_systems(
+            PostUpdate,
+            replanted_menu::update_dialog_art
+                .after(UiSystems::Propagate)
+                .before(UiSystems::Content)
+                .run_if(in_state(Screen::Menu)),
+        )
+        .add_systems(
+            Update,
+            (
+                replanted_menu::animate_flowers.after(menu_input),
+                replanted_menu::animate_leaves,
+            )
+                .run_if(in_state(Screen::Menu)),
+        )
+        .add_systems(Update, update_title_button.run_if(in_state(Screen::Title)));
+    loading::install(&mut app, assets_path, None, None);
     app.add_systems(
         PostUpdate,
         loading::show_title.run_if(in_state(Screen::Loading)),

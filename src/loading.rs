@@ -33,6 +33,7 @@ use bevy::{
 use crate::{
     Screen,
     menu::{MenuArt, MenuFont, TitleEntrance, animate_title},
+    replanted_menu::ReplantedMenu,
     title_sod::{self, SodArt, TitleProgress},
 };
 
@@ -136,7 +137,12 @@ pub(crate) fn show_title(
     }
 }
 
-pub(crate) fn install(app: &mut App, title_art: Option<PathBuf>, title_logo: Option<PathBuf>) {
+pub(crate) fn install(
+    app: &mut App,
+    root: PathBuf,
+    title_art: Option<PathBuf>,
+    title_logo: Option<PathBuf>,
+) {
     let server = app.world().resource::<AssetServer>();
     let font = MenuFont {
         handle: server.load("fonts/noto-sans-sc-medium.ttf"),
@@ -151,6 +157,8 @@ pub(crate) fn install(app: &mut App, title_art: Option<PathBuf>, title_logo: Opt
         title_logo: title_image(title_logo, "menu/title-logo.png"),
     };
     let sod = SodArt::load(server);
+    let menu = ReplantedMenu::load(server, &root);
+    app.insert_resource(menu);
     let ready = TitleFrameReady::default();
 
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -222,11 +230,18 @@ pub(crate) fn read_local_png(path: &Path) -> io::Result<Image> {
     })
 }
 
-fn begin_loading(mut commands: Commands, art: Res<MenuArt>, font: Res<MenuFont>, sod: Res<SodArt>) {
+fn begin_loading(
+    mut commands: Commands,
+    art: Res<MenuArt>,
+    font: Res<MenuFont>,
+    sod: Res<SodArt>,
+    menu: Res<ReplantedMenu>,
+) {
     let artwork = [&art.splash, &art.title, &art.title_logo]
         .into_iter()
         .chain(sod.textures())
         .map(|image| image.id().untyped())
+        .chain(menu.dependencies())
         .chain([font.handle.id().untyped()])
         .collect::<Vec<_>>();
     commands.insert_resource(PendingLoad {
