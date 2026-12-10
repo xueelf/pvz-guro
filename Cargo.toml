@@ -1,0 +1,50 @@
+[package]
+name = "pvz-guro"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fastrand = "2.5"
+serde = { version = "1", features = ["derive"] }
+ron = "0.12.3"
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std",
+    "default_app",
+    "bevy_audio",
+    "bevy_winit",
+    "2d_bevy_render",
+    "ui_bevy_render",
+    "bevy_ui_widgets",
+    "bevy_clipboard",
+    "ui_picking",
+    "complex_script_segmentation",
+    "default_font",
+    "multi_threaded",
+    "png",
+    "vorbis",
+    "wav",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "ApplicationModel_DataTransfer",
+    "Gaming_Input",
+    "Win32_Graphics_Gdi",
+] }
+
+[profile.dev]
+debug = 0
+
+# 调试构建也要优化纹理解码和字形栅格化，避免首帧和新字形首次显示时卡顿。
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.swash]
+opt-level = 3
+
+[profile.dev.package.zeno]
+opt-level = 3
