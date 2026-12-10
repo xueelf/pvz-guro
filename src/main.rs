@@ -1,23 +1,115 @@
-use bevy::{prelude::*, window::EnabledButtons};
+mod loading;
+mod menu;
+mod music;
+mod title_sod;
+
+use std::path::{Path, PathBuf};
+
+use bevy::{
+    asset::AssetPlugin, camera::ScalingMode, prelude::*, ui::IsDefaultUiCamera,
+    window::EnabledButtons,
+};
+use menu::{fit_backdrop, spawn_title};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, States)]
+pub(crate) enum Screen {
+    #[default]
+    Loading,
+    Title,
+    Menu,
+}
+
+fn project_assets() -> PathBuf {
+    // 发行包优先使用程序旁的资源，开发构建再向上查找项目目录。
+    let relative = Path::new("assets");
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.ancestors()
+                .skip(1)
+                .map(|dir| dir.join(relative))
+                .find(|dir| dir.join("menu").is_dir())
+        })
+        .unwrap_or_else(|| relative.to_path_buf())
+}
+
+const DEFAULT_WINDOW_SIZE: UVec2 = UVec2::new(1280, 720);
+
+fn startup_error(message: &str) -> AppExit {
+    eprintln!("{message}");
+
+    // 从资源管理器直接启动时没有控制台，命令行预览和测试仍只写标准错误。
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW},
+            core::{HSTRING, w},
+        };
+        // 两个字符串在同步弹窗关闭前始终有效。
+        unsafe {
+            let _ = MessageBoxW(
+                None,
+                &HSTRING::from(message),
+                w!("Plants vs. Zombies: Guro"),
+                MB_ICONERROR,
+            );
+        }
+    }
+    AppExit::error()
+}
 
 fn game_window() -> Window {
     Window {
         title: "Plants vs. Zombies: Guro".into(),
-        resolution: (1280, 720).into(),
+        resolution: DEFAULT_WINDOW_SIZE.into(),
         resizable: false,
         enabled_buttons: EnabledButtons {
             maximize: false,
             ..default()
         },
+        visible: false,
         ..default()
     }
 }
 
 fn main() -> AppExit {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let assets_path = project_assets();
+    let assets_path = std::path::absolute(&assets_path).unwrap_or(assets_path);
+    let mut app = App::new();
+    let plugins = DefaultPlugins
+        .set(AssetPlugin {
+            file_path: assets_path.to_string_lossy().into_owned(),
+            ..default()
+        })
+        .set(WindowPlugin {
             primary_window: Some(game_window()),
             ..default()
-        }))
-        .run()
+        });
+    app.add_plugins(plugins)
+        .add_plugins(bevy::picking::cursor::CursorIconPlugin);
+    app.insert_resource(ClearColor(Color::srgb(0.051, 0.068, 0.082)))
+        .init_state::<Screen>()
+        .add_systems(Startup, build_camera)
+        .add_systems(OnEnter(Screen::Loading), spawn_title)
+        .add_systems(PostUpdate, fit_backdrop.after(bevy::ui::UiSystems::Layout));
+    loading::install(&mut app, None, None);
+    app.add_systems(
+        PostUpdate,
+        loading::show_title.run_if(in_state(Screen::Loading)),
+    );
+    app.run()
+}
+
+fn build_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera2d,
+        IsDefaultUiCamera,
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::AutoMin {
+                min_width: 1280.0,
+                min_height: 720.0,
+            },
+            ..OrthographicProjection::default_2d()
+        }),
+    ));
 }
