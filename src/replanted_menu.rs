@@ -14,6 +14,7 @@ use bevy::{
 };
 
 use crate::menu::{CANVAS_HEIGHT, MenuAction, MenuCursor, MenuFont, MenuPrompt, canvas_units};
+use crate::player_menu::PlayerName;
 
 mod flower_curves;
 mod flowers;
@@ -57,7 +58,9 @@ pub(crate) struct ReplantedMenu {
     dialog_bottom: Handle<Image>,
     dialog_header: Handle<Image>,
     dialog_button: Handle<Image>,
+    edit_box: Handle<Image>,
     engravings: [Handle<Image>; 4],
+    dialog_inset: Handle<Image>,
     brianne: Handle<Font>,
     dwarven: Handle<Font>,
 }
@@ -338,6 +341,28 @@ impl ReplantedMenu {
         )
     }
 
+    pub(crate) fn name_input_frame(&self) -> ImageNode {
+        sliced_sprite(
+            &self.edit_box,
+            52.0,
+            51.0,
+            54.0,
+            51.0,
+            SliceScaleMode::Stretch,
+        )
+    }
+
+    pub(crate) fn roster_inset(&self) -> ImageNode {
+        sliced_sprite(
+            &self.dialog_inset,
+            8.0,
+            8.0,
+            8.0,
+            8.0,
+            SliceScaleMode::Stretch,
+        )
+    }
+
     pub(crate) fn name_input_font(&self, fallback: &MenuFont, size: f32) -> TextFont {
         native_font(&self.brianne, fallback, size)
     }
@@ -370,7 +395,9 @@ impl ReplantedMenu {
             dialog_bottom: dialog("bottom"),
             dialog_header: dialog("header"),
             dialog_button: dialog("button"),
+            edit_box: dialog("edit-box"),
             engravings: load_engraving_masks(server, root),
+            dialog_inset: dialog("inset"),
             brianne: server.load("fonts/brianne-tod.ttf"),
             dwarven: server.load("fonts/dwarven-todcraft.ttf"),
         }
@@ -396,6 +423,8 @@ impl ReplantedMenu {
             &self.dialog_bottom,
             &self.dialog_header,
             &self.dialog_button,
+            &self.dialog_inset,
+            &self.edit_box,
         ]
         .into_iter()
         .chain(&self.clouds)
@@ -962,6 +991,7 @@ fn spawn_account_sign(stage: &mut ChildSpawnerCommands, art: &ReplantedMenu, fon
                 FocusPolicy::Pass,
             ))
             .with_child((
+                PlayerName,
                 Text::default(),
                 art.name_input_font(font, 69.8),
                 TextLayout::no_wrap(),
@@ -1258,13 +1288,18 @@ fn native_font(primary: &Handle<Font>, fallback: &MenuFont, size: f32) -> TextFo
 }
 
 pub(crate) fn animate_menu(
+    mut commands: Commands,
     time: Res<Time>,
+    players: Res<crate::profiles::Profiles>,
     mut motion: Single<&mut EntranceMotion>,
     mut entry: Query<(&EntranceTrack, &mut UiTransform), Without<CloudOrbit>>,
     mut clouds: Query<(&mut CloudOrbit, &mut Node, &mut UiTransform)>,
 ) {
     let previous = motion.ticks();
-    motion.advance(time.delta(), true);
+
+    if motion.advance(time.delta(), players.active().is_some()) {
+        commands.trigger(crate::player_menu::OpenPlayers);
+    }
     let tick = motion.ticks();
 
     if tick != previous {
@@ -1388,6 +1423,7 @@ fn waiting_cloud_stays_still() {
     use bevy::ecs::system::RunSystemOnce;
     let mut world = World::new();
     world.init_resource::<Time>();
+    world.insert_resource(crate::profiles::Profiles::memory());
     world.spawn(EntranceMotion::default());
     let mut cloud = CloudOrbit::new(4421.0, 138, Vec2::new(1077.0, 321.0));
     cloud.elapsed = -1.0;

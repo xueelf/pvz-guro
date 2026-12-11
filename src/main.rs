@@ -1,6 +1,8 @@
 mod loading;
 mod menu;
 mod music;
+mod player_menu;
+mod profiles;
 mod replanted_help;
 mod replanted_menu;
 mod title_sod;
@@ -81,6 +83,16 @@ fn main() -> AppExit {
     let assets_path = project_assets();
     let assets_path = std::path::absolute(&assets_path).unwrap_or(assets_path);
     let mut app = App::new();
+    let profiles = match profiles::Profiles::disk() {
+        Ok(profiles) => profiles,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return AppExit::Success;
+        }
+        Err(error) => {
+            eprintln!("无法打开玩家存档：{error}");
+            return AppExit::error();
+        }
+    };
     let plugins = DefaultPlugins
         .set(AssetPlugin {
             file_path: assets_path.to_string_lossy().into_owned(),
@@ -92,14 +104,37 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin);
-    app.add_observer(replanted_menu::pluck_flower)
+    app.insert_resource(profiles)
+        .add_observer(player_menu::open)
+        .add_observer(replanted_menu::pluck_flower)
         .insert_resource(ClearColor(Color::srgb(0.051, 0.068, 0.082)))
         .init_state::<Screen>()
         .add_systems(Startup, build_camera)
         .add_systems(OnEnter(Screen::Loading), spawn_title)
         .add_systems(OnEnter(Screen::Menu), spawn_menu)
         .add_systems(PostUpdate, fit_backdrop.after(bevy::ui::UiSystems::Layout))
+        .add_systems(
+            PostUpdate,
+            player_menu::update_name_input
+                .after(bevy::text::EditableTextSystems)
+                .run_if(in_state(Screen::Menu)),
+        )
+        .add_systems(
+            PostUpdate,
+            player_menu::align_name_baseline
+                .after(bevy::ui::widget::update_editable_text_layout)
+                .before(bevy::ui_widgets::ImeSystems::UpdatePosition)
+                .run_if(in_state(Screen::Menu)),
+        )
         .add_systems(Update, menu_input.run_if(in_state(Screen::Menu)))
+        .add_systems(
+            Update,
+            (
+                player_menu::handle.after(menu_input),
+                player_menu::update_sign.after(player_menu::handle),
+            )
+                .run_if(in_state(Screen::Menu)),
+        )
         .add_systems(
             Update,
             (
@@ -107,7 +142,7 @@ fn main() -> AppExit {
                 replanted_menu::update_controls,
             )
                 .chain()
-                .after(menu_input)
+                .after(player_menu::handle)
                 .run_if(in_state(Screen::Menu)),
         )
         .add_systems(

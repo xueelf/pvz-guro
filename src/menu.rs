@@ -497,7 +497,7 @@ pub(crate) fn menu_input(
     art: Res<ReplantedMenu>,
     help: Res<HelpArt>,
     font: Res<MenuFont>,
-    overlays: Query<(), With<HelpOverlay>>,
+    overlays: Query<(), Or<(With<HelpOverlay>, With<crate::player_menu::PlayerDialog>)>>,
     mut cursor: ResMut<MenuCursor>,
     buttons: Query<(
         Entity,
@@ -609,7 +609,9 @@ pub(crate) fn menu_input(
             }
             *cursor = MenuCursor::default();
         }
-        Some(MenuAction::Players) => {}
+        Some(MenuAction::Players) => {
+            commands.trigger(crate::player_menu::OpenPlayers);
+        }
         Some(MenuAction::Flower(slot)) => {
             commands.trigger(crate::replanted_menu::PluckFlower { slot })
         }
