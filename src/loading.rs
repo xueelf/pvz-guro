@@ -33,6 +33,7 @@ use bevy::{
 use crate::{
     Screen,
     menu::{MenuArt, MenuFont, TitleEntrance, animate_title},
+    replanted_help::HelpArt,
     replanted_menu::ReplantedMenu,
     title_sod::{self, SodArt, TitleProgress},
 };
@@ -158,7 +159,8 @@ pub(crate) fn install(
     };
     let sod = SodArt::load(server);
     let menu = ReplantedMenu::load(server, &root);
-    app.insert_resource(menu);
+    let help = HelpArt::load(server);
+    app.insert_resource(menu).insert_resource(help);
     let ready = TitleFrameReady::default();
 
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
@@ -236,12 +238,14 @@ fn begin_loading(
     font: Res<MenuFont>,
     sod: Res<SodArt>,
     menu: Res<ReplantedMenu>,
+    help: Res<HelpArt>,
 ) {
     let artwork = [&art.splash, &art.title, &art.title_logo]
         .into_iter()
         .chain(sod.textures())
         .map(|image| image.id().untyped())
         .chain(menu.dependencies())
+        .chain(help.dependencies())
         .chain([font.handle.id().untyped()])
         .collect::<Vec<_>>();
     commands.insert_resource(PendingLoad {

@@ -1,6 +1,7 @@
 mod loading;
 mod menu;
 mod music;
+mod replanted_help;
 mod replanted_menu;
 mod title_sod;
 
@@ -126,6 +127,12 @@ fn main() -> AppExit {
                 replanted_menu::animate_flowers.after(menu_input),
                 replanted_menu::animate_leaves,
             )
+                .run_if(in_state(Screen::Menu)),
+        )
+        .add_systems(
+            Update,
+            replanted_help::update_help
+                .after(menu_input)
                 .run_if(in_state(Screen::Menu)),
         )
         .add_systems(Update, update_title_button.run_if(in_state(Screen::Title)));

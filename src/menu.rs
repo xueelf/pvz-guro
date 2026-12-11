@@ -14,6 +14,7 @@ use crate::{
     Screen,
     loading::TitleFrameReady,
     music::{UiSound, play_ui_sound},
+    replanted_help::{self, HelpArt, HelpOverlay},
     replanted_menu::{DialogButtonHit, ReplantedMenu, dialog_button_is_hit},
     title_sod::{self, SodArt},
 };
@@ -494,7 +495,9 @@ pub(crate) fn menu_input(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     art: Res<ReplantedMenu>,
+    help: Res<HelpArt>,
     font: Res<MenuFont>,
+    overlays: Query<(), With<HelpOverlay>>,
     mut cursor: ResMut<MenuCursor>,
     buttons: Query<(
         Entity,
@@ -508,7 +511,7 @@ pub(crate) fn menu_input(
     mut exit: MessageWriter<AppExit>,
     mut audio: Option<MessageWriter<UiSound>>,
 ) {
-    if entrance.iter().any(|motion| motion.opening()) {
+    if !overlays.is_empty() || entrance.iter().any(|motion| motion.opening()) {
         if cursor.hovered.is_some() || cursor.pressed.is_some() {
             cursor.hovered = None;
             cursor.pressed = None;
@@ -611,7 +614,7 @@ pub(crate) fn menu_input(
             commands.trigger(crate::replanted_menu::PluckFlower { slot })
         }
         Some(MenuAction::Options) => {}
-        Some(MenuAction::Help) => {}
+        Some(MenuAction::Help) => replanted_help::spawn(&mut commands, &help, &font),
         Some(MenuAction::ConfirmExit) => {
             exit.write(AppExit::Success);
         }
@@ -623,6 +626,7 @@ pub(crate) fn menu_input(
 pub(crate) fn menu_world() -> World {
     let mut world = World::new();
     world.init_resource::<ReplantedMenu>();
+    world.init_resource::<HelpArt>();
     world.init_resource::<MenuFont>();
     world.init_resource::<MenuCursor>();
     world.init_resource::<ButtonInput<KeyCode>>();
