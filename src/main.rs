@@ -104,6 +104,7 @@ fn main() -> AppExit {
         });
     app.add_plugins(plugins)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin);
+    music::install(&mut app);
     app.insert_resource(profiles)
         .add_observer(player_menu::open)
         .add_observer(replanted_menu::pluck_flower)
