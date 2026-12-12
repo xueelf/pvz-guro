@@ -17,6 +17,8 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
+mod gamepad;
 #[cfg(test)]
 mod tests;
 
@@ -344,6 +346,10 @@ impl Preferences {
 }
 
 pub(crate) fn install(app: &mut App, use_disk: bool) {
+    #[cfg(windows)]
+    if use_disk {
+        gamepad::install(app);
+    }
     app.insert_resource(Settings::open(use_disk))
         .add_observer(open)
         .add_systems(Startup, apply_preferences)
