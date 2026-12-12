@@ -5,6 +5,7 @@ mod player_menu;
 mod profiles;
 mod replanted_help;
 mod replanted_menu;
+mod replanted_options;
 mod title_sod;
 
 use std::path::{Path, PathBuf};
@@ -105,6 +106,7 @@ fn main() -> AppExit {
     app.add_plugins(plugins)
         .add_plugins(bevy::picking::cursor::CursorIconPlugin);
     music::install(&mut app);
+    replanted_options::install(&mut app, true);
     app.insert_resource(profiles)
         .add_observer(player_menu::open)
         .add_observer(replanted_menu::pluck_flower)

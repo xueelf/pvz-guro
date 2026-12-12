@@ -497,7 +497,14 @@ pub(crate) fn menu_input(
     art: Res<ReplantedMenu>,
     help: Res<HelpArt>,
     font: Res<MenuFont>,
-    overlays: Query<(), Or<(With<HelpOverlay>, With<crate::player_menu::PlayerDialog>)>>,
+    overlays: Query<
+        (),
+        Or<(
+            With<HelpOverlay>,
+            With<crate::player_menu::PlayerDialog>,
+            With<crate::replanted_options::OptionsOverlay>,
+        )>,
+    >,
     mut cursor: ResMut<MenuCursor>,
     buttons: Query<(
         Entity,
@@ -615,7 +622,9 @@ pub(crate) fn menu_input(
         Some(MenuAction::Flower(slot)) => {
             commands.trigger(crate::replanted_menu::PluckFlower { slot })
         }
-        Some(MenuAction::Options) => {}
+        Some(MenuAction::Options) => {
+            commands.trigger(crate::replanted_options::OpenOptions);
+        }
         Some(MenuAction::Help) => replanted_help::spawn(&mut commands, &help, &font),
         Some(MenuAction::ConfirmExit) => {
             exit.write(AppExit::Success);

@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::menu::{CANVAS_HEIGHT, MenuAction, MenuCursor, MenuFont, MenuPrompt, canvas_units};
 use crate::player_menu::PlayerName;
+use crate::replanted_options::OptionsArt;
 
 mod flower_curves;
 mod flowers;
@@ -28,7 +29,7 @@ const MENU_WIDTH: f32 = 4096.0;
 const TREE_LEFT_BLEED: f32 = 1944.0;
 const PLAYER_NAME_COLOR: Color = Color::srgb_u8(255, 245, 200);
 pub(crate) const MENU_HIGHLIGHT: Color = Color::srgb_u8(194, 225, 126);
-const HOVER_SHADOW: Color = Color::srgba_u8(18, 29, 10, 250);
+pub(crate) const HOVER_SHADOW: Color = Color::srgba_u8(18, 29, 10, 250);
 pub(crate) const DIALOG_GOLD: Color = Color::srgb_u8(224, 187, 98);
 const BUTTON_NORMAL: Color = Color::srgb_u8(183, 214, 138);
 const BUTTON_HIGHLIGHT: Color = Color::srgb_u8(222, 249, 154);
@@ -61,6 +62,7 @@ pub(crate) struct ReplantedMenu {
     edit_box: Handle<Image>,
     engravings: [Handle<Image>; 4],
     dialog_inset: Handle<Image>,
+    pub(crate) options: OptionsArt,
     brianne: Handle<Font>,
     dwarven: Handle<Font>,
 }
@@ -398,6 +400,7 @@ impl ReplantedMenu {
             edit_box: dialog("edit-box"),
             engravings: load_engraving_masks(server, root),
             dialog_inset: dialog("inset"),
+            options: OptionsArt::load(server),
             brianne: server.load("fonts/brianne-tod.ttf"),
             dwarven: server.load("fonts/dwarven-todcraft.ttf"),
         }
@@ -430,6 +433,7 @@ impl ReplantedMenu {
         .chain(&self.clouds)
         .chain(&self.flowers)
         .chain(&self.engravings)
+        .chain(self.options.textures())
         .map(|image| image.id().untyped())
         .chain([self.brianne.id().untyped(), self.dwarven.id().untyped()])
     }

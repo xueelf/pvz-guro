@@ -1,29 +1,5 @@
+use crate::replanted_options::Settings;
 use bevy::{audio::Volume, prelude::*};
-
-#[derive(Resource)]
-pub(crate) struct GameAudio {
-    effects_volume: f32,
-}
-
-impl Default for GameAudio {
-    fn default() -> Self {
-        Self {
-            effects_volume: 1.0,
-        }
-    }
-}
-
-impl GameAudio {
-    pub(crate) fn effects_volume(&self) -> f32 {
-        self.effects_volume
-    }
-
-    pub(crate) fn set_effects_volume(&mut self, value: f32) {
-        if value.is_finite() {
-            self.effects_volume = value.clamp(0.0, 1.0);
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Message)]
 pub(crate) enum UiSound {
@@ -83,7 +59,6 @@ pub(crate) fn install(app: &mut App) {
         pluck: server.load("audio/ui/pluck.wav"),
     };
     app.insert_resource(library)
-        .init_resource::<GameAudio>()
         .add_message::<UiSound>()
         .add_systems(Last, discard_unplayed_sounds)
         .add_systems(PostUpdate, (play_ui_sounds, set_playing_volumes).chain());
@@ -106,14 +81,14 @@ fn play_ui_sounds(
     mut commands: Commands,
     mut sounds: MessageReader<UiSound>,
     library: Res<MenuAudio>,
-    game_audio: Res<GameAudio>,
+    options: Res<Settings>,
 ) {
     for &sound in sounds.read() {
         commands.spawn((
             UiSoundPlayer,
             AudioPlayer(library.clip(sound).clone()),
             PlaybackSettings {
-                volume: Volume::Linear(game_audio.effects_volume()),
+                volume: Volume::Linear(options.preferences.effects),
                 ..PlaybackSettings::DESPAWN
             },
         ));
@@ -121,15 +96,15 @@ fn play_ui_sounds(
 }
 
 fn set_playing_volumes(
-    game_audio: Res<GameAudio>,
+    options: Res<Settings>,
     master: Res<GlobalVolume>,
     mut players: Query<(&mut PlaybackSettings, Option<&mut AudioSink>), With<UiSoundPlayer>>,
 ) {
-    if !game_audio.is_changed() && !master.is_changed() {
+    if !options.is_changed() && !master.is_changed() {
         return;
     }
     for (mut settings, sink) in &mut players {
-        let volume = Volume::Linear(game_audio.effects_volume());
+        let volume = Volume::Linear(options.preferences.effects);
         settings.volume = volume;
 
         if let Some(mut sink) = sink {
@@ -148,6 +123,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<AudioSource>()
+            .init_resource::<Settings>()
             .init_resource::<GlobalVolume>();
         install(&mut app);
         app
@@ -193,7 +169,7 @@ mod tests {
         let world = app.world_mut();
         let library = world.resource::<MenuAudio>();
         let expected = [library.hover.id(), library.button_click.id()];
-        world.resource_mut::<GameAudio>().set_effects_volume(0.4);
+        world.resource_mut::<Settings>().preferences.effects = 0.4;
         world.write_message(UiSound::UiHover);
         world.write_message(UiSound::PlainClick);
         world.run_system_once(play_ui_sounds).unwrap();
