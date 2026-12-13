@@ -1,5 +1,6 @@
 mod loading;
 mod menu;
+mod menu_preview;
 mod music;
 mod player_menu;
 mod profiles;
@@ -8,14 +9,19 @@ mod replanted_menu;
 mod replanted_options;
 mod title_sod;
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use bevy::{
     asset::AssetPlugin,
-    camera::ScalingMode,
+    camera::{RenderTarget, ScalingMode},
     prelude::*,
+    render::RenderPlugin,
     ui::{IsDefaultUiCamera, UiSystems},
-    window::EnabledButtons,
+    window::{EnabledButtons, ExitCondition},
+    winit::WinitPlugin,
 };
 use menu::{fit_backdrop, menu_input, spawn_menu, spawn_title, update_title_button};
 
@@ -25,6 +31,60 @@ pub(crate) enum Screen {
     Loading,
     Title,
     Menu,
+}
+
+#[derive(Default)]
+enum LaunchMode {
+    #[default]
+    Interactive,
+    Preview {
+        screen: Screen,
+        path: PathBuf,
+    },
+}
+
+#[derive(Default)]
+struct LaunchOptions {
+    title_art: Option<PathBuf>,
+    title_logo: Option<PathBuf>,
+    mode: LaunchMode,
+}
+
+impl LaunchOptions {
+    fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Self, String> {
+        let mut options = Self::default();
+
+        while let Some(arg) = args.next() {
+            let flag = arg.to_string_lossy();
+            let mut png_path = || {
+                args.next()
+                    .filter(|path| !path.is_empty() && !path.as_encoded_bytes().starts_with(b"--"))
+                    .map(PathBuf::from)
+                    .ok_or_else(|| format!("{flag} requires a PNG path"))
+            };
+            let mut preview = |screen| png_path().map(|path| LaunchMode::Preview { screen, path });
+            let mode = match flag.as_ref() {
+                "--title-art" => {
+                    options.title_art = Some(png_path()?);
+                    continue;
+                }
+                "--title-logo" => {
+                    options.title_logo = Some(png_path()?);
+                    continue;
+                }
+                "--loading-preview" => preview(Screen::Loading)?,
+                "--title-preview" => preview(Screen::Title)?,
+                "--menu-preview" => preview(Screen::Menu)?,
+                _ => return Err(format!("Unknown argument: {flag}")),
+            };
+
+            if matches!(options.mode, LaunchMode::Preview { .. }) {
+                return Err("Choose one screen to capture".to_owned());
+            }
+            options.mode = mode;
+        }
+        Ok(options)
+    }
 }
 
 fn project_assets() -> PathBuf {
@@ -81,17 +141,30 @@ fn game_window() -> Window {
 }
 
 fn main() -> AppExit {
+    let options = match LaunchOptions::parse(std::env::args_os().skip(1)) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            return AppExit::error();
+        }
+    };
     let assets_path = project_assets();
     let assets_path = std::path::absolute(&assets_path).unwrap_or(assets_path);
     let mut app = App::new();
-    let profiles = match profiles::Profiles::disk() {
-        Ok(profiles) => profiles,
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-            return AppExit::Success;
-        }
-        Err(error) => {
-            eprintln!("无法打开玩家存档：{error}");
-            return AppExit::error();
+    let capturing = matches!(options.mode, LaunchMode::Preview { .. });
+    let profiles = if capturing {
+        let mut preview = profiles::Profiles::memory();
+        preview.create("玩家").expect("valid preview profile");
+        preview
+    } else {
+        match profiles::Profiles::disk() {
+            Ok(profiles) => profiles,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                return AppExit::Success;
+            }
+            Err(error) => {
+                return startup_error(&format!("无法打开玩家存档：{error}"));
+            }
         }
     };
     let plugins = DefaultPlugins
@@ -100,13 +173,33 @@ fn main() -> AppExit {
             ..default()
         })
         .set(WindowPlugin {
-            primary_window: Some(game_window()),
+            primary_window: (!capturing).then(game_window),
+            exit_condition: if capturing {
+                ExitCondition::DontExit
+            } else {
+                ExitCondition::OnAllClosed
+            },
             ..default()
         });
-    app.add_plugins(plugins)
-        .add_plugins(bevy::picking::cursor::CursorIconPlugin);
-    music::install(&mut app);
-    replanted_options::install(&mut app, true);
+
+    if capturing {
+        app.add_plugins(
+            plugins
+                .set(RenderPlugin {
+                    synchronous_pipeline_compilation: true,
+                    ..default()
+                })
+                .disable::<WinitPlugin>()
+                .disable::<bevy::audio::AudioPlugin>(),
+        );
+    } else {
+        app.add_plugins(plugins)
+            .add_plugins(bevy::picking::cursor::CursorIconPlugin);
+    }
+    if !capturing {
+        music::install(&mut app);
+    }
+    replanted_options::install(&mut app, !capturing);
     app.insert_resource(profiles)
         .add_observer(player_menu::open)
         .add_observer(replanted_menu::pluck_flower)
@@ -174,24 +267,100 @@ fn main() -> AppExit {
                 .run_if(in_state(Screen::Menu)),
         )
         .add_systems(Update, update_title_button.run_if(in_state(Screen::Title)));
-    loading::install(&mut app, assets_path, None, None);
-    app.add_systems(
-        PostUpdate,
-        loading::show_title.run_if(in_state(Screen::Loading)),
-    );
+    loading::install(&mut app, assets_path, options.title_art, options.title_logo);
+
+    match options.mode {
+        LaunchMode::Interactive => {
+            app.add_systems(
+                PostUpdate,
+                loading::show_title.run_if(in_state(Screen::Loading)),
+            );
+        }
+        LaunchMode::Preview { screen, path } => {
+            return match menu_preview::save(&mut app, screen, &path) {
+                Ok(()) => AppExit::Success,
+                Err(error) => {
+                    eprintln!("Could not capture the {screen:?} screen: {error}");
+                    AppExit::error()
+                }
+            };
+        }
+    }
     app.run()
 }
 
-fn build_camera(mut commands: Commands) {
-    commands.spawn((
+fn build_camera(mut commands: Commands, preview: Option<Res<menu_preview::PreviewTarget>>) {
+    let mut camera = commands.spawn((
         Camera2d,
         IsDefaultUiCamera,
         Projection::Orthographic(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
-                min_width: 1280.0,
-                min_height: 720.0,
+                min_width: DEFAULT_WINDOW_SIZE.x as f32,
+                min_height: DEFAULT_WINDOW_SIZE.y as f32,
             },
             ..OrthographicProjection::default_2d()
         }),
     ));
+
+    if let Some(preview) = preview {
+        camera.insert(RenderTarget::Image(preview.image.clone().into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<LaunchOptions, String> {
+        LaunchOptions::parse(args.iter().copied().map(OsString::from))
+    }
+
+    #[test]
+    fn missing_png_path() {
+        for flag in [
+            "--title-art",
+            "--title-logo",
+            "--menu-preview",
+            "--title-preview",
+            "--loading-preview",
+        ] {
+            for args in [
+                &[flag] as &[&str],
+                &[flag, "--smoke-test"],
+                &[flag, "--bad-option"],
+            ] {
+                assert_eq!(
+                    parse(args).err(),
+                    Some(format!("{flag} requires a PNG path")),
+                    "{args:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn previews_are_mutually_exclusive() {
+        assert!(parse(&["--loading-preview", "a.png", "--title-preview", "b.png"]).is_err());
+    }
+
+    #[test]
+    fn custom_preview_paths() {
+        let options = parse(&[
+            "--title-art",
+            "背景 图.png",
+            "--title-preview",
+            "preview.png",
+            "--title-logo",
+            "./--logo.png",
+        ])
+        .unwrap();
+        assert_eq!(options.title_art.as_deref(), Some(Path::new("背景 图.png")));
+        assert_eq!(
+            options.title_logo.as_deref(),
+            Some(Path::new("./--logo.png"))
+        );
+        assert!(
+            matches!(options.mode, LaunchMode::Preview { screen: Screen::Title, path } if path == Path::new("preview.png"))
+        );
+    }
 }
