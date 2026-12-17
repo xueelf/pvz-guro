@@ -14,6 +14,14 @@
 - [植物大战僵尸：年度版](https://store.steampowered.com/app/3590/)
 - [植物大战僵尸：重植版](https://store.steampowered.com/app/3654560/)
 
+## 音乐素材
+
+| 曲名                     | 作者             | 官网                          |
+| :----------------------- | :--------------- | :---------------------------- |
+| 《Dining room》          | Yusaku Kishigami | [Presence of Music][presence] |
+
+[presence]: https://presenceofmusic.sakura.ne.jp/
+
 ## 声明
 
 游戏的源代码以 [MIT 许可证](./LICENSE) 开源，使用到的第三方素材版权归相关方所有。本项目仅供学习用途，请勿用于商业宣传或滥用。

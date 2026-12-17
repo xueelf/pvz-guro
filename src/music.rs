@@ -1,5 +1,6 @@
-use crate::replanted_options::Settings;
 use bevy::{audio::Volume, prelude::*};
+
+use crate::{menu::TitleEntrance, replanted_options::Settings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Message)]
 pub(crate) enum UiSound {
@@ -21,6 +22,7 @@ pub(crate) fn play_ui_sound(writer: &mut Option<MessageWriter<UiSound>>, sound: 
 #[derive(Resource)]
 #[cfg_attr(test, derive(Default))]
 struct MenuAudio {
+    theme: Handle<AudioSource>,
     hover: Handle<AudioSource>,
     stone_click: Handle<AudioSource>,
     button_click: Handle<AudioSource>,
@@ -45,11 +47,15 @@ impl MenuAudio {
 }
 
 #[derive(Component)]
+struct MenuMusic;
+
+#[derive(Component)]
 struct UiSoundPlayer;
 
 pub(crate) fn install(app: &mut App) {
     let server = app.world().resource::<AssetServer>();
     let library = MenuAudio {
+        theme: server.load("menu/dining-room.ogg"),
         hover: server.load("audio/ui/hover.wav"),
         stone_click: server.load("audio/ui/stone-click.wav"),
         button_click: server.load("audio/ui/button-click.wav"),
@@ -61,7 +67,29 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(library)
         .add_message::<UiSound>()
         .add_systems(Last, discard_unplayed_sounds)
-        .add_systems(PostUpdate, (play_ui_sounds, set_playing_volumes).chain());
+        .add_systems(
+            PostUpdate,
+            (start_music, play_ui_sounds, set_playing_volumes).chain(),
+        );
+}
+
+fn start_music(
+    mut commands: Commands,
+    title: Res<TitleEntrance>,
+    library: Res<MenuAudio>,
+    options: Res<Settings>,
+    playing: Query<(), With<MenuMusic>>,
+) {
+    if title.started() && playing.is_empty() {
+        commands.spawn((
+            MenuMusic,
+            AudioPlayer(library.theme.clone()),
+            PlaybackSettings {
+                volume: Volume::Linear(options.preferences.music),
+                ..PlaybackSettings::LOOP
+            },
+        ));
+    }
 }
 
 // 没有输出设备时 Bevy 不会创建 AudioSink，也不会自动回收一次性音效。
@@ -98,13 +126,24 @@ fn play_ui_sounds(
 fn set_playing_volumes(
     options: Res<Settings>,
     master: Res<GlobalVolume>,
-    mut players: Query<(&mut PlaybackSettings, Option<&mut AudioSink>), With<UiSoundPlayer>>,
+    mut players: Query<
+        (
+            &mut PlaybackSettings,
+            Option<&mut AudioSink>,
+            Has<MenuMusic>,
+        ),
+        Or<(With<MenuMusic>, With<UiSoundPlayer>)>,
+    >,
 ) {
     if !options.is_changed() && !master.is_changed() {
         return;
     }
-    for (mut settings, sink) in &mut players {
-        let volume = Volume::Linear(options.preferences.effects);
+    for (mut settings, sink, is_music) in &mut players {
+        let volume = Volume::Linear(if is_music {
+            options.preferences.music
+        } else {
+            options.preferences.effects
+        });
         settings.volume = volume;
 
         if let Some(mut sink) = sink {
@@ -116,7 +155,11 @@ fn set_playing_volumes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::menu::{MenuAction, menu_input, menu_world};
+    use crate::{
+        menu::{MenuAction, menu_input, menu_world},
+        player_menu,
+        profiles::Profiles,
+    };
     use bevy::{ecs::system::RunSystemOnce, ui::RelativeCursorPosition};
 
     fn audio_app() -> App {
@@ -124,6 +167,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<AudioSource>()
             .init_resource::<Settings>()
+            .init_resource::<TitleEntrance>()
             .init_resource::<GlobalVolume>();
         install(&mut app);
         app
@@ -208,5 +252,65 @@ mod tests {
         world.run_system_once(menu_input).unwrap();
         let mut sounds = world.resource_mut::<Messages<UiSound>>();
         assert!(sounds.drain().eq([UiSound::UiClick]));
+    }
+
+    fn tick(world: &mut World) -> Option<Entity> {
+        world.run_system_once(start_music).unwrap();
+        let mut tracks = world.query_filtered::<Entity, With<MenuMusic>>();
+        tracks.single(world).ok()
+    }
+
+    #[test]
+    fn player_switch_keeps_music() {
+        let mut world = menu_world();
+        world.init_resource::<MenuAudio>();
+        world.init_resource::<TitleEntrance>();
+        world.init_resource::<Settings>();
+        world.init_resource::<bevy::input_focus::InputFocus>();
+        world.init_resource::<GlobalVolume>();
+        world.init_resource::<Messages<PointerClick>>();
+        let mut players = Profiles::memory();
+        players.create("戴夫").unwrap();
+        players.create("向日葵").unwrap();
+        world.insert_resource(players);
+        world.add_observer(player_menu::open);
+
+        assert!(
+            tick(&mut world).is_none(),
+            "music started before the splash"
+        );
+        world
+            .resource_mut::<TitleEntrance>()
+            .advance(std::time::Duration::from_millis(10), false);
+        let title = tick(&mut world).unwrap();
+        assert_eq!(tick(&mut world), Some(title));
+        world.trigger(player_menu::OpenPlayers);
+        world.flush();
+        assert!(
+            world
+                .query::<&player_menu::PlayerDialog>()
+                .single(&world)
+                .is_ok()
+        );
+        world.resource_mut::<Profiles>().select("戴夫").unwrap();
+        assert_eq!(tick(&mut world), Some(title));
+        world.resource_mut::<Settings>().preferences.music = 0.25;
+        world.run_system_once(set_playing_volumes).unwrap();
+        assert_eq!(
+            world.get::<PlaybackSettings>(title).unwrap().volume,
+            Volume::Linear(0.25)
+        );
+        assert_eq!(world.resource::<Settings>().preferences.effects, 1.0);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world.run_system_once(player_menu::handle).unwrap();
+        assert!(
+            world
+                .query::<&player_menu::PlayerDialog>()
+                .single(&world)
+                .is_err()
+        );
+        assert_eq!(tick(&mut world), Some(title));
     }
 }
