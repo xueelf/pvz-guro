@@ -7,6 +7,7 @@ mod profiles;
 mod replanted_help;
 mod replanted_menu;
 mod replanted_options;
+mod smoke;
 mod title_sod;
 
 use std::{
@@ -37,6 +38,7 @@ pub(crate) enum Screen {
 enum LaunchMode {
     #[default]
     Interactive,
+    SmokeTest,
     Preview {
         screen: Screen,
         path: PathBuf,
@@ -72,16 +74,22 @@ impl LaunchOptions {
                     options.title_logo = Some(png_path()?);
                     continue;
                 }
+                "--smoke-test" => LaunchMode::SmokeTest,
                 "--loading-preview" => preview(Screen::Loading)?,
                 "--title-preview" => preview(Screen::Title)?,
                 "--menu-preview" => preview(Screen::Menu)?,
                 _ => return Err(format!("Unknown argument: {flag}")),
             };
 
-            if matches!(options.mode, LaunchMode::Preview { .. }) {
-                return Err("Choose one screen to capture".to_owned());
+            match (&options.mode, &mode) {
+                (LaunchMode::Interactive, _) | (LaunchMode::SmokeTest, LaunchMode::SmokeTest) => {
+                    options.mode = mode
+                }
+                (LaunchMode::Preview { .. }, LaunchMode::Preview { .. }) => {
+                    return Err("Choose one screen to capture".to_owned());
+                }
+                _ => return Err("Choose either --smoke-test or a screen capture".to_owned()),
             }
-            options.mode = mode;
         }
         Ok(options)
     }
@@ -151,40 +159,34 @@ fn main() -> AppExit {
     let assets_path = project_assets();
     let assets_path = std::path::absolute(&assets_path).unwrap_or(assets_path);
     let mut app = App::new();
-    let capturing = matches!(options.mode, LaunchMode::Preview { .. });
-    let profiles = if capturing {
-        let mut preview = profiles::Profiles::memory();
-        preview.create("玩家").expect("valid preview profile");
-        preview
-    } else {
-        match profiles::Profiles::disk() {
+    let profiles = match options.mode {
+        LaunchMode::Interactive => match profiles::Profiles::disk() {
             Ok(profiles) => profiles,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return AppExit::Success;
             }
-            Err(error) => {
-                return startup_error(&format!("无法打开玩家存档：{error}"));
-            }
+            Err(error) => return startup_error(&format!("无法打开玩家存档：{error}")),
+        },
+        LaunchMode::SmokeTest => profiles::Profiles::memory(),
+        LaunchMode::Preview { .. } => {
+            let mut profiles = profiles::Profiles::memory();
+            profiles.create("玩家").expect("valid preview profile");
+            profiles
         }
     };
-    let plugins = DefaultPlugins
-        .set(AssetPlugin {
-            file_path: assets_path.to_string_lossy().into_owned(),
-            ..default()
-        })
-        .set(WindowPlugin {
-            primary_window: (!capturing).then(game_window),
-            exit_condition: if capturing {
-                ExitCondition::DontExit
-            } else {
-                ExitCondition::OnAllClosed
-            },
-            ..default()
-        });
+    let plugins = DefaultPlugins.set(AssetPlugin {
+        file_path: assets_path.to_string_lossy().into_owned(),
+        ..default()
+    });
 
-    if capturing {
+    if matches!(options.mode, LaunchMode::Preview { .. }) {
         app.add_plugins(
             plugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
                 .set(RenderPlugin {
                     synchronous_pipeline_compilation: true,
                     ..default()
@@ -193,13 +195,21 @@ fn main() -> AppExit {
                 .disable::<bevy::audio::AudioPlugin>(),
         );
     } else {
-        app.add_plugins(plugins)
-            .add_plugins(bevy::picking::cursor::CursorIconPlugin);
-    }
-    if !capturing {
+        app.add_plugins(plugins.set(WindowPlugin {
+            primary_window: Some(game_window()),
+            exit_condition: ExitCondition::OnAllClosed,
+            ..default()
+        }))
+        .add_plugins(bevy::picking::cursor::CursorIconPlugin);
+
+        if matches!(options.mode, LaunchMode::SmokeTest) {
+            app.insert_resource(bevy::audio::GlobalVolume::new(bevy::audio::Volume::Linear(
+                0.,
+            )));
+        }
         music::install(&mut app);
     }
-    replanted_options::install(&mut app, !capturing);
+    replanted_options::install(&mut app, matches!(options.mode, LaunchMode::Interactive));
     app.insert_resource(profiles)
         .add_observer(player_menu::open)
         .add_observer(replanted_menu::pluck_flower)
@@ -208,62 +218,43 @@ fn main() -> AppExit {
         .add_systems(Startup, build_camera)
         .add_systems(OnEnter(Screen::Loading), spawn_title)
         .add_systems(OnEnter(Screen::Menu), spawn_menu)
-        .add_systems(PostUpdate, fit_backdrop.after(bevy::ui::UiSystems::Layout))
         .add_systems(
             PostUpdate,
-            player_menu::update_name_input
-                .after(bevy::text::EditableTextSystems)
-                .run_if(in_state(Screen::Menu)),
+            (fit_backdrop, replanted_menu::fit_dialog_frames).after(UiSystems::Layout),
         )
         .add_systems(
             PostUpdate,
-            player_menu::align_name_baseline
-                .after(bevy::ui::widget::update_editable_text_layout)
-                .before(bevy::ui_widgets::ImeSystems::UpdatePosition)
+            (
+                player_menu::update_name_input.after(bevy::text::EditableTextSystems),
+                player_menu::align_name_baseline
+                    .after(bevy::ui::widget::update_editable_text_layout)
+                    .before(bevy::ui_widgets::ImeSystems::UpdatePosition),
+            )
                 .run_if(in_state(Screen::Menu)),
         )
-        .add_systems(Update, menu_input.run_if(in_state(Screen::Menu)))
         .add_systems(
             Update,
             (
+                replanted_help::update_help.after(menu_input),
+                menu_input,
                 player_menu::handle.after(menu_input),
                 player_menu::update_sign.after(player_menu::handle),
-            )
-                .run_if(in_state(Screen::Menu)),
-        )
-        .add_systems(
-            Update,
-            (
-                replanted_menu::animate_menu,
-                replanted_menu::update_controls,
-            )
-                .chain()
-                .after(player_menu::handle)
-                .run_if(in_state(Screen::Menu)),
-        )
-        .add_systems(
-            PostUpdate,
-            replanted_menu::fit_dialog_frames.after(UiSystems::Layout),
-        )
-        .add_systems(
-            PostUpdate,
-            replanted_menu::update_dialog_art
-                .after(UiSystems::Propagate)
-                .before(UiSystems::Content)
-                .run_if(in_state(Screen::Menu)),
-        )
-        .add_systems(
-            Update,
-            (
+                (
+                    replanted_menu::animate_menu,
+                    replanted_menu::update_controls,
+                )
+                    .chain()
+                    .after(player_menu::handle),
                 replanted_menu::animate_flowers.after(menu_input),
                 replanted_menu::animate_leaves,
             )
                 .run_if(in_state(Screen::Menu)),
         )
         .add_systems(
-            Update,
-            replanted_help::update_help
-                .after(menu_input)
+            PostUpdate,
+            replanted_menu::update_dialog_art
+                .after(UiSystems::Propagate)
+                .before(UiSystems::Content)
                 .run_if(in_state(Screen::Menu)),
         )
         .add_systems(Update, update_title_button.run_if(in_state(Screen::Title)));
@@ -275,6 +266,9 @@ fn main() -> AppExit {
                 PostUpdate,
                 loading::show_title.run_if(in_state(Screen::Loading)),
             );
+        }
+        LaunchMode::SmokeTest => {
+            smoke::install(&mut app);
         }
         LaunchMode::Preview { screen, path } => {
             return match menu_preview::save(&mut app, screen, &path) {
@@ -339,7 +333,9 @@ mod tests {
     }
 
     #[test]
-    fn previews_are_mutually_exclusive() {
+    fn conflicting_modes() {
+        assert!(parse(&["--menu-preview", "menu.png", "--smoke-test"]).is_err());
+        assert!(parse(&["--smoke-test", "--title-preview", "title.png"]).is_err());
         assert!(parse(&["--loading-preview", "a.png", "--title-preview", "b.png"]).is_err());
     }
 
