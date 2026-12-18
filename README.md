@@ -9,10 +9,14 @@
 > [!WARNING]
 > 本作含有血腥、肢解等猎奇描写，部分画面可能会引起不适。
 
+## 下载
+
 本项目为非盈利同人改版，如果你也喜欢《植物大战僵尸》系列作品，请支持正版：
 
 - [植物大战僵尸：年度版](https://store.steampowered.com/app/3590/)
 - [植物大战僵尸：重植版](https://store.steampowered.com/app/3654560/)
+
+你可以在 [GitHub Releases](https://github.com/xueelf/pvz-guro/releases) 下载 `pvz-guro-windows-x64.zip` 文件，解压后运行 `pvz-guro.exe` 即可启动游戏。
 
 ## 音乐素材
 

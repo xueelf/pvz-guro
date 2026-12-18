@@ -1,0 +1,32 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.created
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Update stable Rust
+        run: rustup update stable --no-self-update
+
+      - name: Test and package
+        run: ./scripts/package.ps1
+
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$env:GITHUB_REF_NAME" ./target/pvz-guro-windows-x64.zip
+          --verify-tag --generate-notes --prerelease=${{ contains(github.ref_name, '-') }}
