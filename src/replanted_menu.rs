@@ -566,6 +566,12 @@ fn spawn_prompt(
 ) {
     const TITLE_HEIGHT: f32 = 111.26;
     const TITLE_GAP: f32 = 40.0;
+    // 没有标题时保持弹窗高度不变，让正文垂直居中。
+    let inset = if title.is_empty() {
+        (TITLE_HEIGHT + TITLE_GAP) * 0.5
+    } else {
+        0.0
+    };
     overlay
         .spawn((
             Node {
@@ -576,8 +582,8 @@ fn spawn_prompt(
                 padding: UiRect {
                     left: canvas_units(200.0),
                     right: canvas_units(200.0),
-                    top: canvas_units(140.0),
-                    bottom: canvas_units(400.0),
+                    top: canvas_units(140.0 + inset),
+                    bottom: canvas_units(400.0 + inset),
                 },
                 ..default()
             },
@@ -585,22 +591,25 @@ fn spawn_prompt(
         ))
         .with_children(|window| {
             spawn_dialog_art(window, art, 410.0);
-            window
-                .spawn((
-                    centered(Node {
-                        width: percent(100),
-                        height: canvas_units(TITLE_HEIGHT),
-                        ..default()
-                    }),
-                    FocusPolicy::Pass,
-                ))
-                .with_child((
-                    Text::new(title),
-                    art.dialog_font(font, 118.0),
-                    TextLayout::no_wrap(),
-                    TextColor(DIALOG_GOLD),
-                    FocusPolicy::Pass,
-                ));
+
+            if !title.is_empty() {
+                window
+                    .spawn((
+                        centered(Node {
+                            width: percent(100),
+                            height: canvas_units(TITLE_HEIGHT),
+                            ..default()
+                        }),
+                        FocusPolicy::Pass,
+                    ))
+                    .with_child((
+                        Text::new(title),
+                        art.dialog_font(font, 118.0),
+                        TextLayout::no_wrap(),
+                        TextColor(DIALOG_GOLD),
+                        FocusPolicy::Pass,
+                    ));
+            }
             window.spawn((
                 Node {
                     width: percent(100),
@@ -1396,6 +1405,38 @@ pub(crate) fn update_controls(
             },
         );
     }
+}
+
+#[test]
+fn notice_without_title() {
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut world = World::new();
+    world.init_resource::<ReplantedMenu>();
+    world
+        .run_system_once(|mut commands: Commands, art: Res<ReplantedMenu>| {
+            art.spawn_prompt(
+                &mut commands,
+                &MenuFont::default(),
+                MenuPrompt::Notice,
+                "",
+                "咕咕咕",
+            );
+        })
+        .unwrap();
+
+    let labels: Vec<_> = world
+        .query::<&Text>()
+        .iter(&world)
+        .map(|text| text.as_str())
+        .collect();
+    assert_eq!(labels.len(), 2);
+    assert!(labels.contains(&"咕咕咕") && labels.contains(&"确定"));
+    let (action, look) = world
+        .query::<(&MenuAction, &DialogButtonLook)>()
+        .single(&world)
+        .unwrap();
+    assert!(*action == MenuAction::Dismiss && *look == DialogButtonLook::Normal);
 }
 
 #[test]

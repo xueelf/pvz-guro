@@ -41,6 +41,10 @@ enum SmokeStage {
         index: usize,
         step: u8,
     },
+    Menu,
+    StartPressed,
+    Notice,
+    NoticePressed,
     BackToMenu,
     HelpPressed,
     HelpOpened,
@@ -195,12 +199,37 @@ fn smoke_menu(
                 }
             } else {
                 println!("All three locked mode notices opened and closed.");
-                SmokeStage::BackToMenu
+                SmokeStage::Menu
             }
+        }
+        SmokeStage::Menu => {
+            test.stage = SmokeStage::StartPressed;
+            mouse.press(MouseButton::Left);
+        }
+        SmokeStage::StartPressed => {
+            test.stage = SmokeStage::Notice;
+            mouse.release(MouseButton::Left);
+        }
+        SmokeStage::Notice => {
+            assert_eq!(*screen.get(), Screen::Menu);
+            assert_eq!(
+                buttons
+                    .iter()
+                    .filter(|action| **action == MenuAction::Dismiss)
+                    .count(),
+                1
+            );
+            test.stage = SmokeStage::NoticePressed;
+            mouse.press(MouseButton::Left);
+        }
+        SmokeStage::NoticePressed => {
+            test.stage = SmokeStage::BackToMenu;
+            mouse.release(MouseButton::Left);
         }
         SmokeStage::BackToMenu => {
             assert_eq!(*screen.get(), Screen::Menu);
             assert!(!buttons.iter().any(|action| *action == MenuAction::Dismiss));
+            println!("Adventure notice passed: open, confirm and stay in the lobby.");
             test.stage = SmokeStage::HelpPressed;
             test.updates = 0;
             mouse.press(MouseButton::Left);
@@ -308,7 +337,10 @@ fn smoke_cursor(mut test: ResMut<SmokeTest>, mut window: Single<&mut Window, Wit
             let (x, y) = [(973., 280.), (956., 378.), (956., 467.)][index];
             point(x, y)
         }
-        SmokeStage::Locked { .. } => point(640., 451.),
+        SmokeStage::Locked { .. } | SmokeStage::Notice | SmokeStage::NoticePressed => {
+            point(640., 451.)
+        }
+        SmokeStage::Menu | SmokeStage::StartPressed => point(979., 155.),
         SmokeStage::BackToMenu | SmokeStage::HelpPressed => point(1107., 647.),
         SmokeStage::HelpOpened | SmokeStage::HelpClosed => point(1193., 638.),
         // 右侧花瓣与退出按钮重叠，先摘花才能点击下层。

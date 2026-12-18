@@ -159,6 +159,7 @@ mod tests {
         menu::{MenuAction, menu_input, menu_world},
         player_menu,
         profiles::Profiles,
+        replanted_menu::DialogButtonHit,
     };
     use bevy::{ecs::system::RunSystemOnce, ui::RelativeCursorPosition};
 
@@ -312,5 +313,81 @@ mod tests {
                 .is_err()
         );
         assert_eq!(tick(&mut world), Some(title));
+    }
+
+    #[test]
+    fn notice_keeps_music() {
+        let mut world = menu_world();
+        world.init_resource::<MenuAudio>();
+        world.init_resource::<TitleEntrance>();
+        world.init_resource::<Settings>();
+        world.init_resource::<Messages<UiSound>>();
+        world
+            .resource_mut::<TitleEntrance>()
+            .advance(std::time::Duration::from_millis(10), false);
+        let theme = tick(&mut world).unwrap();
+        let start = world
+            .spawn((
+                MenuAction::Start,
+                RelativeCursorPosition {
+                    cursor_over: true,
+                    ..default()
+                },
+            ))
+            .id();
+
+        let click = |world: &mut World| {
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+            world.run_system_once(menu_input).unwrap();
+            assert_eq!(tick(world), Some(theme));
+            world.resource_mut::<ButtonInput<MouseButton>>().clear();
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .release(MouseButton::Left);
+            world.run_system_once(menu_input).unwrap();
+            world.resource_mut::<ButtonInput<MouseButton>>().clear();
+            assert!(
+                world
+                    .resource_mut::<Messages<UiSound>>()
+                    .drain()
+                    .eq([UiSound::UiHover, UiSound::UiClick])
+            );
+            assert_eq!(tick(world), Some(theme));
+            let settings = world.get::<PlaybackSettings>(theme).unwrap();
+            assert!(!settings.paused);
+            assert!(matches!(settings.mode, bevy::audio::PlaybackMode::Loop));
+        };
+
+        click(&mut world);
+        assert!(
+            world
+                .query::<&Text>()
+                .iter(&world)
+                .any(|text| text.as_str() == "咕咕咕")
+        );
+        let mut actions = world.query::<&MenuAction>();
+        assert!(
+            actions
+                .iter(&world)
+                .any(|action| *action == MenuAction::Dismiss)
+        );
+        world
+            .get_mut::<RelativeCursorPosition>(start)
+            .unwrap()
+            .cursor_over = false;
+        world
+            .query_filtered::<&mut RelativeCursorPosition, With<DialogButtonHit>>()
+            .single_mut(&mut world)
+            .unwrap()
+            .cursor_over = true;
+        click(&mut world);
+        assert!(
+            actions
+                .iter(&world)
+                .all(|action| *action == MenuAction::Start)
+        );
+        assert!(world.query::<&Text>().iter(&world).next().is_none());
     }
 }

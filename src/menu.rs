@@ -589,7 +589,10 @@ pub(crate) fn menu_input(
     };
 
     match action {
-        Some(MenuAction::Start) => {}
+        Some(MenuAction::Start) => {
+            art.spawn_prompt(&mut commands, &font, MenuPrompt::Notice, "", "咕咕咕");
+            *cursor = MenuCursor::default();
+        }
         Some(MenuAction::Locked(mode)) => {
             art.spawn_prompt(
                 &mut commands,
